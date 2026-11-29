@@ -274,17 +274,24 @@ void UnBARableAI::eventLuaMessage(const void *data) {
 
     const bool won = message.find(";result=win;") != std::string::npos;
     const bool lost = message.find(";result=loss;") != std::string::npos;
-    if (!won && !lost) {
+    const bool truncated =
+        message.find(";result=truncated;") != std::string::npos;
+    if (!won && !lost && !truncated) {
         SPDLOG_LOGGER_ERROR(logger, "Invalid game-over message: {}", message);
         return;
     }
 
-    SPDLOG_LOGGER_INFO(logger,
-                       "Authoritative game result received: "
-                       "result={}, current_frame={}, message={}",
-                       won ? "win" : "loss", currentFrame_, message);
+    if (won || lost) {
+        SPDLOG_LOGGER_INFO(logger,
+                           "Authoritative game result received: "
+                           "result={}, current_frame={}, message={}",
+                           won ? "win" : "loss", currentFrame_, message);
+    }
 
-    if (won) {
+    if (truncated) {
+        shm_.setTruncated(true);
+        finishEpisode(UnBARableAINS::EngineStatus::TRUNCATED, message);
+    } else if (won) {
         finishEpisode(UnBARableAINS::EngineStatus::GAME_WON, message);
     } else {
         finishEpisode(UnBARableAINS::EngineStatus::GAME_LOST, message);
