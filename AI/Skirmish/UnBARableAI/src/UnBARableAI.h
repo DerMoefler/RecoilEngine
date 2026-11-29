@@ -282,7 +282,6 @@ class UnBARableAI {
 
     springai::OOAICallback *callback_;
     int teamId_;
-    bool comInUse_ = true;
     BarSharedMemory shm_;
 
     // Engine Unit ID -> eigene fortlaufende Unit ID
