@@ -148,13 +148,20 @@ void UnBARableAI::updateEngineStatus(
 }
 
 void UnBARableAI::eventInit(const void *data) {
+    // Reset flags
+    gameOver_ = false;
+    truncationRequested_ = false;
+
     loadConfiguration();
 
     SPDLOG_LOGGER_INFO(logger,
                        "Received INIT event: team_id={}, shared_memory=\"{}\"",
                        teamId_, shm_.getName());
     shm_.clearUnitsAndActions();
-    SPDLOG_LOGGER_INFO(logger, "Reset units and actions in the shared-memory.");
+    shm_.setTruncated(false);
+    SPDLOG_LOGGER_INFO(logger,
+                       "Reset units and actions in the shared-memory. Also "
+                       "reset \"isTruncated\" in EngineInformation.");
 }
 
 void UnBARableAI::eventUnitCreated(const void *data) {

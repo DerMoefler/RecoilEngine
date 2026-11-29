@@ -103,11 +103,14 @@ class UnBARableAI {
      * \brief Implementation for the topic "EVENT_INIT".
      * \param data Data passed to \ref HandleEvent.
      *
-     * Calls \ref loadConfiguration and sets the EngineStatus to running. Also
-     * resets the Units and Actions in the shared-memory. This is necessary
-     * because at the end of an episode, the engine is expected to write a
-     * terminal state. That state is still left at the start of the next episode
-     * though, thus requiring to clear it.
+     * Calls \ref loadConfiguration and sets the EngineStatus to running.
+     * Resets all flags (gameOver_ and truncationRequested_) and resets
+     * isTruncated in the shm.
+     *
+     * Also resets the Units and Actions in the
+     * shared-memory. This is necessary because at the end of an episode, the
+     * engine is expected to write a terminal state. That state is still left at
+     * the start of the next episode though, thus requiring to clear it.
      */
     void eventInit(const void *data);
 
@@ -290,7 +293,18 @@ class UnBARableAI {
     // Eigene Unit ID -> Engine Unit ID
     std::unordered_map<uint32_t, int> customToEngineUnitId_;
 
+    // Flags
+    /**
+     * \brief Flag whether the game has already ended, to prevent handling
+     * multiple "Game Over" Lua messages.
+     */
     bool gameOver_ = false;
+    /**
+     * \brief Flag whether the engine has been requested to truncated, i.e.
+     * abort the current game and start a new one.
+     */
+    bool truncationRequested_ = false;
+
     int currentFrame_ = -1;
     int updateIntervalFrames_ = 2;
     int firstUpdateFrame_ = 2;
