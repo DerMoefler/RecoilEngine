@@ -187,67 +187,129 @@ void UnBARableAI::eventUnitCreated(const void *data) {
                        customUnitId, engineUnitId);
 }
 
-void UnBARableAI::eventUnitDestroyed(const void *data) {
-    const SUnitDestroyedEvent *event =
-        static_cast<const SUnitDestroyedEvent *>(data);
+void UnBARableAI::eventUnitDestroyed(
+    const void *data
+) {
+    const auto *event =
+        static_cast<
+            const SUnitDestroyedEvent *
+        >(data);
 
-    const int engineUnitId = event->unit;
-    const auto customUnitIdOpt = getCustomUnitId(engineUnitId);
+    if (event == nullptr) {
+        SPDLOG_LOGGER_WARN(
+            logger,
+            "Received EVENT_UNIT_DESTROYED "
+            "without event data."
+        );
+
+        return;
+    }
+
+    const int engineUnitId =
+        event->unit;
+
+    const auto customUnitIdOpt =
+        getCustomUnitId(
+            engineUnitId
+        );
+
     const std::string customUnitIdDisplayName =
-        customUnitIdOpt.has_value() ? std::to_string(customUnitIdOpt.value())
-                                    : "Unregistered";
+        customUnitIdOpt.has_value()
+        ? std::to_string(
+            customUnitIdOpt.value()
+        )
+        : "Unregistered";
 
     springai::Unit *unit =
-        springai::WrappUnit::GetInstance(teamId_, engineUnitId);
+        springai::WrappUnit::GetInstance(
+            teamId_,
+            engineUnitId
+        );
 
-    if (unit && unit->GetDef()) {
-        SPDLOG_LOGGER_INFO(logger,
-                           "Unit destroyed: name=\"{}\", engine_unit_id={}, "
-                           "custom_unit_id={}, attacker_engine_id={}",
-                           unit->GetDef()->GetName(), engineUnitId,
-                           customUnitIdDisplayName, event->attacker);
-    }
+    std::string unitName = "unknown";
 
-    // Remove mapping if unit was registered
-    if (customUnitIdOpt.has_value()) {
-        const auto unitId = customUnitIdOpt.value();
-        // Write unit one last time if the game has already started, i.e. frame
-        // >= firstUpdateFrame_
-        if (unit && currentFrame_ >= firstUpdateFrame_) {
-            const auto unitDataOpt = getUnitData(unit);
-            if (!unitDataOpt.has_value()) {
-                SPDLOG_LOGGER_ERROR(logger, "Cannot get unit data for.");
-            } else {
-                const auto unitData = unitDataOpt.value();
-                shm_.updateUnitData(unitId, unitData);
-                SPDLOG_LOGGER_DEBUG(logger,
-                                    "UnitData with Serializable ID {} has "
-                                    "been written on destruction.",
-                                    unitId);
-                if (!unitData.is_dead) {
-                    SPDLOG_LOGGER_ERROR(
-                        logger,
-                        "UnitData.is_dead is not 'True' even though the unit "
-                        "has been destroyed.");
-                }
-            }
-        } else {
-            shm_.updateUnitData(unitId, std::nullopt);
-            SPDLOG_LOGGER_DEBUG(
-                logger,
-                "Game has not actually started yet, meaning the unit "
-                "has been destroyed as part of the startscript. Therefore, the "
-                "UnitData with Serializable ID {} has been set to "
-                "std::nullopt, i.e. freed.",
-                unitId);
+    if (unit != nullptr) {
+        springai::UnitDef *unitDef =
+            unit->GetDef();
+
+        if (unitDef != nullptr) {
+            unitName =
+                unitDef->GetName();
         }
-
-        engineToCustomUnitId_.erase(engineUnitId);
-        customToEngineUnitId_.erase(unitId);
-        SPDLOG_LOGGER_DEBUG(
-            logger, "Removed unit mapping: engine ID {} -> custom ID {}",
-            engineUnitId, unitId);
     }
+
+    SPDLOG_LOGGER_INFO(
+        logger,
+        "Unit destroyed: name=\"{}\", "
+        "engine_unit_id={}, custom_unit_id={}, "
+        "attacker_engine_id={}, frame={}",
+        unitName,
+        engineUnitId,
+        customUnitIdDisplayName,
+        event->attacker,
+        currentFrame_
+    );
+
+    if (!customUnitIdOpt.has_value()) {
+        return;
+    }
+
+    const uint32_t customUnitId =
+        customUnitIdOpt.value();
+
+    /*
+     * Units removed before the first RL observation are
+     * startscript units, typically the initial commander.
+     *
+     * Python must never receive these units as part of the
+     * training scenario. Their slots can therefore be released
+     * immediately.
+     */
+    if (currentFrame_ < firstUpdateFrame_) {
+        shm_.updateUnitData(
+            customUnitId,
+            std::nullopt
+        );
+
+        engineToCustomUnitId_.erase(
+            engineUnitId
+        );
+
+        customToEngineUnitId_.erase(
+            customUnitId
+        );
+
+        SPDLOG_LOGGER_DEBUG(
+            logger,
+            "Removed pre-training unit: "
+            "engine_unit_id={}, custom_unit_id={}, "
+            "frame={}, first_update_frame={}. "
+            "The shared-memory slot was freed.",
+            engineUnitId,
+            customUnitId,
+            currentFrame_,
+            firstUpdateFrame_
+        );
+
+        return;
+    }
+
+    /*
+     * Do not write the dead unit here and do not remove its
+     * mappings.
+     *
+     * updateObservation() clears the old unit snapshot and
+     * writes the dead unit with health <= 0 and is_dead=true
+     * under the existing custom ID.
+     */
+    SPDLOG_LOGGER_DEBUG(
+        logger,
+        "Keeping mapping for destroyed scenario unit "
+        "until observation update: "
+        "engine_unit_id={}, custom_unit_id={}",
+        engineUnitId,
+        customUnitId
+    );
 }
 
 void UnBARableAI::eventLuaMessage(const void *data) {
@@ -569,14 +631,11 @@ void UnBARableAI::updateObservation(void) {
         callback_->GetEnemyUnitsInRadarAndLos();
     std::vector<springai::Unit *> neutralUnits = callback_->GetNeutralUnits();
 
+    shm_.clearUnits();
+
     // Lambda to write the three unit types (discards dead units or nullptr).
     auto updateUnits = [&](std::vector<springai::Unit *> units,
                            const std::string_view name) -> std::size_t {
-        // Erase dead units before
-        auto isDead = [](springai::Unit *unit) {
-            return unit == nullptr || unit->GetHealth() <= 0.0f;
-        };
-        std::erase_if(units, isDead);
 
         std::size_t failed{0};
         const std::size_t totalNumUnits = units.size();
