@@ -1,5 +1,6 @@
 #include "UnBARableAI.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
@@ -8,6 +9,7 @@
 #include <iomanip>
 #include <ios>
 #include <iostream> // TODO remove
+#include <sstream>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
 #include <string>
@@ -949,6 +951,54 @@ void UnBARableAI::loadConfiguration(void) {
             return defaultValue;
         }
     };
+
+    const std::string configuredUnitDefNames =
+        readString("unbarable_unit_def_names");
+    if (configuredUnitDefNames.empty()) {
+        throw std::runtime_error(
+            "AI option 'unbarable_unit_def_names' is missing; "
+            "unit definition IDs cannot be initialized.");
+    }
+
+    std::istringstream unitDefNameStream(configuredUnitDefNames);
+    std::vector<std::uint32_t> unitDefIds;
+    std::string unitDefName;
+    while (std::getline(unitDefNameStream, unitDefName, '|')) {
+        if (unitDefName.empty()) {
+            throw std::runtime_error(
+                "AI option 'unbarable_unit_def_names' contains an empty unit name.");
+        }
+
+        springai::UnitDef *unitDef =
+            callback_->GetUnitDefByName(unitDefName.c_str());
+        if (unitDef == nullptr) {
+            throw std::runtime_error(
+                "Cannot resolve configured unit definition name '" +
+                unitDefName + "'.");
+        }
+
+        const int unitDefId = unitDef->GetUnitDefId();
+        if (unitDefId < 0) {
+            throw std::runtime_error(
+                "Resolved unit definition '" + unitDefName +
+                "' has an invalid ID.");
+        }
+        unitDefIds.push_back(static_cast<std::uint32_t>(unitDefId));
+    }
+
+    std::sort(unitDefIds.begin(), unitDefIds.end());
+    unitDefIds.erase(
+        std::unique(unitDefIds.begin(), unitDefIds.end()),
+        unitDefIds.end());
+    if (unitDefIds.empty()) {
+        throw std::runtime_error(
+            "No unit definition IDs were resolved from "
+            "'unbarable_unit_def_names'.");
+    }
+    shm_.setUnitDefIds(unitDefIds);
+    SPDLOG_LOGGER_INFO(
+        logger, "Resolved {} configured unit definition IDs.",
+        unitDefIds.size());
 
     updateIntervalFrames_ =
         std::max(1, readInt("unbarable_update_interval_frames", 2));
