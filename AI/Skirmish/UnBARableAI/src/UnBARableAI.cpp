@@ -552,6 +552,10 @@ void UnBARableAI::executeAction(const Action &action) {
     }
 
     switch (action.action_id) {
+    case ActionId::NoOp:
+        // Absichtlich keinen BAR-Befehl senden.
+        // Bestehende Command Queue unverändert lassen.
+        break;
     case ActionId::Attack: {
         executeActionAttack(unit, customUnitId, action.team_id,
                             action.target_unit_id);

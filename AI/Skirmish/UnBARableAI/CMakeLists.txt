@@ -46,7 +46,7 @@ configure_native_skirmish_ai(
 target_compile_definitions(
     UnBARableAI
     PRIVATE
-        SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_ERROR
+        SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_TRACE
 )
 
 
