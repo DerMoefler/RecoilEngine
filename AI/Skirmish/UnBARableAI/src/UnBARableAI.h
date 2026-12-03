@@ -9,6 +9,7 @@
 #include <optional>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "UnBARableAI/action.h"
@@ -247,6 +248,8 @@ class UnBARableAI {
      */
     std::optional<UnitData> getUnitData(springai::Unit *unit);
 
+    void ensureHoldFire(springai::Unit *unit);
+
     /// \brief Hexdumps the \ref c_shm_name to a logfile (see \ref
     /// getSharedMemoryStateFilename).
     std::filesystem::path writeSharedMemoryState(void) const;
@@ -285,6 +288,7 @@ class UnBARableAI {
 
     springai::OOAICallback *callback_;
     int teamId_;
+    int ownerTeamId_;
     BarSharedMemory shm_;
 
     // Engine Unit ID -> eigene fortlaufende Unit ID
@@ -292,6 +296,7 @@ class UnBARableAI {
 
     // Eigene Unit ID -> Engine Unit ID
     std::unordered_map<uint32_t, int> customToEngineUnitId_;
+    std::unordered_set<int> holdFireConfiguredEngineUnitIds_;
 
     // Flags
     /**

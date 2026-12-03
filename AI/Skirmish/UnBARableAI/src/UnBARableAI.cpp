@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <ctime>
 #include <format>
@@ -9,6 +10,8 @@
 #include <iomanip>
 #include <ios>
 #include <iostream> // TODO remove
+#include <limits>
+#include <memory>
 #include <sstream>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
@@ -20,6 +23,8 @@
 #include "Map.h"
 #include "Resource.h"
 #include "SkirmishAI.h"
+#include "Command.h"
+#include "Sim/Units/CommandAI/Command.h"
 #include "UnBARableAI/UnBARableAIClient.h"
 #include "UnBARableAI/debug/dump_action.hpp"
 #include "UnBARableAI/debug/dump_unit_data.hpp"
@@ -41,6 +46,7 @@ ConfigureLogger configureLogger;
 
 UnBARableAI::UnBARableAI(springai::OOAICallback *callback)
     : callback_(callback), teamId_(callback_->GetSkirmishAIId()),
+      ownerTeamId_(callback_->GetSkirmishAI()->GetTeamId()),
       shm_(openShm(teamId_)) {
     srand(time(NULL));
 }
@@ -153,6 +159,7 @@ void UnBARableAI::eventInit(const void *data) {
     // Reset flags
     gameOver_ = false;
     truncationRequested_ = false;
+    holdFireConfiguredEngineUnitIds_.clear();
 
     loadConfiguration();
 
@@ -180,6 +187,23 @@ void UnBARableAI::eventUnitCreated(const void *data) {
 
     springai::Unit *unit =
         springai::WrappUnit::GetInstance(teamId_, engineUnitId);
+    if (unit == nullptr) {
+        SPDLOG_LOGGER_ERROR(
+            logger,
+            "Cannot configure newly created unit with engine ID {}",
+            engineUnitId);
+        return;
+    }
+
+    try {
+        ensureHoldFire(unit);
+    } catch (const std::exception &exception) {
+        SPDLOG_LOGGER_ERROR(
+            logger,
+            "Failed to set hold fire for newly created unit with "
+            "engine ID {}: {}",
+            engineUnitId, exception.what());
+    }
 
     springai::UnitDef *unitDef = unit->GetDef();
 
@@ -187,6 +211,32 @@ void UnBARableAI::eventUnitCreated(const void *data) {
                        "Unit created, name: {}, custom ID: {}, engine ID: {}",
                        (unitDef != nullptr ? unitDef->GetName() : "unknown"),
                        customUnitId, engineUnitId);
+}
+
+void UnBARableAI::ensureHoldFire(springai::Unit *unit) {
+    if (unit == nullptr) {
+        return;
+    }
+
+    const int engineUnitId = unit->GetUnitId();
+    if (holdFireConfiguredEngineUnitIds_.contains(engineUnitId)) {
+        return;
+    }
+    if (unit->GetTeam() != ownerTeamId_) {
+        return;
+    }
+
+    springai::UnitDef *unitDef = unit->GetDef();
+    if (unitDef == nullptr || !unitDef->IsAbleToAttack()) {
+        return;
+    }
+
+    unit->SetFireState(FIRESTATE_HOLDFIRE);
+    holdFireConfiguredEngineUnitIds_.insert(engineUnitId);
+    SPDLOG_LOGGER_INFO(
+        logger,
+        "Set hold fire for UnBARableAI combat unit: engine_unit_id={}",
+        engineUnitId);
 }
 
 void UnBARableAI::eventUnitDestroyed(
@@ -209,6 +259,7 @@ void UnBARableAI::eventUnitDestroyed(
 
     const int engineUnitId =
         event->unit;
+    holdFireConfiguredEngineUnitIds_.erase(engineUnitId);
 
     const auto customUnitIdOpt =
         getCustomUnitId(
@@ -392,6 +443,7 @@ void UnBARableAI::eventRelease(const void *data) {
 
     engineToCustomUnitId_.clear();
     customToEngineUnitId_.clear();
+    holdFireConfiguredEngineUnitIds_.clear();
 
     SPDLOG_LOGGER_DEBUG(logger, "EVENT_RELEASE cleanup completed");
 }
@@ -675,8 +727,14 @@ void UnBARableAI::updateObservation(void) {
 }
 
 bool UnBARableAI::updateUnit(springai::Unit *unit) {
+    if (unit == nullptr) {
+        SPDLOG_LOGGER_ERROR(logger, "Cannot update a null unit.");
+        return false;
+    }
+
     UnitData unitData{};
     try {
+        ensureHoldFire(unit);
         const auto opt = getUnitData(unit);
         if (!opt.has_value()) {
             SPDLOG_LOGGER_ERROR(logger, "Cannot update unit.");
@@ -686,7 +744,7 @@ bool UnBARableAI::updateUnit(springai::Unit *unit) {
         }
     } catch (const std::exception &e) {
         SPDLOG_LOGGER_ERROR(logger,
-                            "Getting UnitData failed for engine_unit_id={}: {}",
+                            "Preparing UnitData failed for engine_unit_id={}: {}",
                             unit->GetUnitId(), e.what());
         return false;
     }
@@ -755,6 +813,31 @@ auto UnBARableAI::getUnitData(springai::Unit *unit) -> std::optional<UnitData> {
     unitData.build_progress = unit->GetBuildProgress();
     unitData.capture_progress = unit->GetCaptureProgress();
     unitData.paralyze_damage = unit->GetParalyzeDamage();
+
+    auto commands = unit->GetCurrentCommands();
+    if (!commands.empty()) {
+        std::unique_ptr<springai::Command> currentCommand(commands.front());
+        for (std::size_t i = 1; i < commands.size(); ++i) {
+            delete commands[i];
+        }
+
+        if (currentCommand != nullptr &&
+            currentCommand->GetCommandId() == CMD_ATTACK) {
+            const auto params = currentCommand->GetParams();
+            const double engineTargetId =
+                params.size() == 1 ? static_cast<double>(params.front()) : -1.0;
+            if (std::isfinite(engineTargetId) && engineTargetId >= 0.0 &&
+                engineTargetId <= std::numeric_limits<int>::max() &&
+                std::floor(engineTargetId) == engineTargetId) {
+                const auto targetId =
+                    getCustomUnitId(static_cast<int>(engineTargetId));
+                if (targetId.has_value()) {
+                    unitData.command_target_unit_id = targetId.value();
+                }
+            }
+        }
+    }
+
     return unitData;
 }
 
