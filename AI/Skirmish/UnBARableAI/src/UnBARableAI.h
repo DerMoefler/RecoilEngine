@@ -297,6 +297,7 @@ class UnBARableAI {
     // Eigene Unit ID -> Engine Unit ID
     std::unordered_map<uint32_t, int> customToEngineUnitId_;
     std::unordered_set<int> holdFireConfiguredEngineUnitIds_;
+    std::unordered_map<int, uint32_t> commandedTargetByEngineUnitId_;
 
     // Flags
     /**

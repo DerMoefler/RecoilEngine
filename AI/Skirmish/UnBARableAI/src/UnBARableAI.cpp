@@ -303,6 +303,11 @@ void UnBARableAI::eventUnitDestroyed(
         currentFrame_
     );
 
+    // Falls die zerstörte Unit selbst ein Angreifer war:
+    commandedTargetByEngineUnitId_.erase(
+        engineUnitId
+    );
+
     if (!customUnitIdOpt.has_value()) {
         return;
     }
@@ -443,6 +448,7 @@ void UnBARableAI::eventRelease(const void *data) {
 
     engineToCustomUnitId_.clear();
     customToEngineUnitId_.clear();
+    commandedTargetByEngineUnitId_.clear();
     holdFireConfiguredEngineUnitIds_.clear();
 
     SPDLOG_LOGGER_DEBUG(logger, "EVENT_RELEASE cleanup completed");
@@ -588,7 +594,10 @@ void UnBARableAI::executeActionAttack(springai::Unit *unit,
     springai::Unit *enemyUnit =
         springai::WrappUnit::GetInstance(targetTeamId, engineTargetUnitId);
     unit->Attack(enemyUnit);
-    SPDLOG_LOGGER_DEBUG(logger, "Unit {} attacks unit {}", unitId,
+    commandedTargetByEngineUnitId_[
+        unit->GetUnitId()
+    ] = targetUnitId;
+    SPDLOG_LOGGER_DEBUG(logger, "Unit {} attacks unit {}; saved command target", unitId,
                         targetUnitId);
 }
 
@@ -627,6 +636,9 @@ void UnBARableAI::executeActionMove(springai::Unit *unit, const uint32_t unitId,
     }
     }
     unit->MoveTo(targetPos);
+    commandedTargetByEngineUnitId_.erase(
+        unit->GetUnitId()
+    );
     SPDLOG_LOGGER_DEBUG(logger, "Unit {} moves to ({}, {}, {})", unitId,
                         targetPos.x, targetPos.y, targetPos.z);
 }
@@ -818,25 +830,56 @@ auto UnBARableAI::getUnitData(springai::Unit *unit) -> std::optional<UnitData> {
     unitData.capture_progress = unit->GetCaptureProgress();
     unitData.paralyze_damage = unit->GetParalyzeDamage();
 
-    auto commands = unit->GetCurrentCommands();
-    if (!commands.empty()) {
-        std::unique_ptr<springai::Command> currentCommand(commands.front());
-        for (std::size_t i = 1; i < commands.size(); ++i) {
-            delete commands[i];
-        }
+    unitData.command_target_unit_id =
+        std::numeric_limits<std::uint32_t>::max();
 
-        if (currentCommand != nullptr &&
-            currentCommand->GetCommandId() == CMD_ATTACK) {
-            const auto params = currentCommand->GetParams();
-            const double engineTargetId =
-                params.size() == 1 ? static_cast<double>(params.front()) : -1.0;
-            if (std::isfinite(engineTargetId) && engineTargetId >= 0.0 &&
-                engineTargetId <= std::numeric_limits<int>::max() &&
-                std::floor(engineTargetId) == engineTargetId) {
-                const auto targetId =
-                    getCustomUnitId(static_cast<int>(engineTargetId));
-                if (targetId.has_value()) {
-                    unitData.command_target_unit_id = targetId.value();
+    if (
+        unitData.team_id
+        == static_cast<std::uint32_t>(ownerTeamId_)
+    ) {
+        const auto targetEntry =
+            commandedTargetByEngineUnitId_.find(
+                engineUnitId
+            );
+
+        if (
+            targetEntry
+            != commandedTargetByEngineUnitId_.end()
+        ) {
+            const std::uint32_t targetCustomUnitId =
+                targetEntry->second;
+
+            const auto targetEngineUnitIdOpt =
+                getEngineUnitId(
+                    targetCustomUnitId
+                );
+
+            if (!targetEngineUnitIdOpt.has_value()) {
+                commandedTargetByEngineUnitId_.erase(
+                    targetEntry
+                );
+            } else {
+                springai::Unit *targetUnit =
+                    springai::WrappUnit::GetInstance(
+                        teamId_,
+                        targetEngineUnitIdOpt.value()
+                    );
+
+                /*
+                * Ein nicht sichtbares Ziel kann von GetInstance()
+                * möglicherweise nicht aufgelöst werden. Deshalb nur bei
+                * sicher erkanntem Tod löschen.
+                */
+                if (
+                    targetUnit != nullptr
+                    && targetUnit->GetHealth() <= 0.0f
+                ) {
+                    commandedTargetByEngineUnitId_.erase(
+                        targetEntry
+                    );
+                } else {
+                    unitData.command_target_unit_id =
+                        targetCustomUnitId;
                 }
             }
         }
