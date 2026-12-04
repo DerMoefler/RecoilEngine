@@ -28,6 +28,7 @@
 #include "UnBARableAI/UnBARableAIClient.h"
 #include "UnBARableAI/debug/dump_action.hpp"
 #include "UnBARableAI/debug/dump_unit_data.hpp"
+#include "UnBARableAI/BarCommandIds.h"
 #include "UnitDef.h"
 #include "WrappUnit.h"
 #include "memory/debug/hexdump.hpp"
@@ -593,7 +594,16 @@ void UnBARableAI::executeActionAttack(springai::Unit *unit,
     const int engineTargetUnitId = engineTargetUnitIdOpt.value();
     springai::Unit *enemyUnit =
         springai::WrappUnit::GetInstance(targetTeamId, engineTargetUnitId);
-    unit->Attack(enemyUnit);
+    //unit->Attack(enemyUnit);
+    // Separates persistentes Unit-Target.
+    unit->ExecuteCustomCommand(
+        UnBARableAINS::CMD_UNIT_SET_TARGET,
+        {
+            static_cast<float>(
+                engineTargetUnitId
+            )
+        }
+    );
     commandedTargetByEngineUnitId_[
         unit->GetUnitId()
     ] = targetUnitId;
@@ -636,9 +646,6 @@ void UnBARableAI::executeActionMove(springai::Unit *unit, const uint32_t unitId,
     }
     }
     unit->MoveTo(targetPos);
-    commandedTargetByEngineUnitId_.erase(
-        unit->GetUnitId()
-    );
     SPDLOG_LOGGER_DEBUG(logger, "Unit {} moves to ({}, {}, {})", unitId,
                         targetPos.x, targetPos.y, targetPos.z);
 }
