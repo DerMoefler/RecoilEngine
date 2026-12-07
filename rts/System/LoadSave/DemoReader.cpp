@@ -61,19 +61,19 @@ CDemoReader::CDemoReader(const std::string& filename, float curTime): playbackDe
 	playbackDemo->Read((char*)&fileHeader, sizeof(fileHeader));
 	fileHeader.swab();
 
-	if (!CheckDemoHeader(fileHeader)) {
-			char buf[1024];
-			const char* fmt = "[%s] demo-file \"%s\" (%d bytes, magic \"%s\") corrupt or created by a different Spring version, expected \"%s\"";
+	// if (!CheckDemoHeader(fileHeader)) {
+	// 		char buf[1024];
+	// 		const char* fmt = "[%s] demo-file \"%s\" (%d bytes, magic \"%s\") corrupt or created by a different Spring version, expected \"%s\"";
 
-			memset(buf, 0, sizeof(buf));
-			snprintf(buf, sizeof(buf) - 1, fmt, __func__, filename.c_str(), playbackDemo->FileSize(), fileHeader.magic, fileHeader.versionString);
+	// 		memset(buf, 0, sizeof(buf));
+	// 		snprintf(buf, sizeof(buf) - 1, fmt, __func__, filename.c_str(), playbackDemo->FileSize(), fileHeader.magic, fileHeader.versionString);
 
-#ifndef TOOLS
-			if (!configHandler->GetBool("DisableDemoVersionCheck"))
-				throw std::runtime_error(buf);
-#endif
-			LOG_L(L_WARNING, "%s", buf);
-	}
+// #ifndef TOOLS
+// 			if (!configHandler->GetBool("DisableDemoVersionCheck"))
+// 				throw std::runtime_error(buf);
+// #endif
+// 			LOG_L(L_WARNING, "%s", buf);
+// 	}
 
 	if (fileHeader.scriptSize != 0) {
 		setupScript.resize(fileHeader.scriptSize, 0);
